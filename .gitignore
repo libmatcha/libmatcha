@@ -1,0 +1,33 @@
+# Zig build artifacts
+zig-out/
+.zig-cache/
+
+# Local configuration
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS-specific
+.DS_Store
+Thumbs.db
+
+# Editor backup files
+*.bak
+*.tmp
+*.orig
+*.log
+
+# Debug files
+*.pdb
+*.dSYM/
+
+# Dependencies (if using package manager locally)
+.zigmod/
+deps.zig
+zig-deps/
+
+# Test coverage reports
+*.profdata
+*.profraw
