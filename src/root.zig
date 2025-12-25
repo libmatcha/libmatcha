@@ -8,6 +8,7 @@
 
 const std = @import("std");
 
+pub const tokens = @import("tokens.zig");
 pub const lexer = @import("lexer.zig");
 pub const parser = @import("parser.zig");
 pub const matcher = @import("matcher.zig");
