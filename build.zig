@@ -135,15 +135,31 @@ pub fn build(b: *std.Build) void {
     // A run step that will run the second test executable.
     const run_exe_tests = b.addRunArtifact(exe_tests);
 
-    // Tests from test/ directory
+    // Integration tests from test/ directory
     const lib_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("test/tests.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{
+                .{ .name = "libmatcha", .module = mod },
+            },
         }),
     });
     const run_lib_tests = b.addRunArtifact(lib_tests);
+
+    // Lexer unit tests
+    const lexer_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/lexer.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "libmatcha", .module = mod },
+            },
+        }),
+    });
+    const run_lexer_tests = b.addRunArtifact(lexer_tests);
 
     // A top level step for running all tests. dependOn can be called multiple
     // times and since the two run steps do not depend on one another, this will
@@ -152,6 +168,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&run_lib_tests.step);
+    test_step.dependOn(&run_lexer_tests.step);
 
     // Just like flags, top level steps are also listed in the `--help` menu.
     //

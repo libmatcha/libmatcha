@@ -5,7 +5,7 @@
 //! Matcha equivalent: Tests for [type:range:length] syntax
 
 const std = @import("std");
-const matcha = @import("../src/root.zig");
+const matcha = @import("libmatcha");
 
 // ============================================================================
 // LITERAL MATCHING (from Python tests lines 114-120, 231-232)

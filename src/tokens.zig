@@ -1,63 +1,151 @@
+//! Token types and data structures for libmatcha pattern matching
+//!
+//! This module defines the token structures used by the lexer to represent
+//! pattern components. Tokens can be either literals (exact character matches)
+//! or patterns (flexible matching with type, range, and length constraints).
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 
-const TokenType = enum {
+/// Token represents a single element in a pattern string
+pub const Token = struct {
+    /// Type of this token (LITERAL or PATTERN)
+    token_type: TokenType,
+
+    /// Raw value: for LITERAL, the character; for PATTERN, the full [type:range:length]
+    value: []const u8,
+
+    /// Character type (only for PATTERN tokens)
+    char_type: ?CharType = null,
+
+    /// Resolved character set to match against (owned memory)
+    char_set: ?[]const u8 = null,
+
+    /// Length constraint for this pattern
+    length: ?LengthConstraint = null,
+
+    /// If true, match characters NOT in char_set
+    negated: bool = false,
+
+    /// Literal strings to match (e.g., [`black`|`WHITE`])
+    /// Each string is owned memory
+    literals: ?[]const []const u8 = null,
+
+    /// Free all memory owned by this token
+    pub fn deinit(self: Token, allocator: Allocator) void {
+        allocator.free(self.value);
+        if (self.char_set) |cs| allocator.free(cs);
+        if (self.literals) |lits| {
+            for (lits) |lit| allocator.free(lit);
+            allocator.free(lits);
+        }
+    }
+
+    /// Create a literal token
+    pub fn literal(allocator: Allocator, char: u8) !Token {
+        const val = try allocator.alloc(u8, 1);
+        val[0] = char;
+        return .{
+            .token_type = .LITERAL,
+            .value = val,
+        };
+    }
+
+    /// Check if this token is a literal
+    pub inline fn isLiteral(self: Token) bool {
+        return self.token_type == .LITERAL;
+    }
+
+    /// Check if this token is a pattern
+    pub inline fn isPattern(self: Token) bool {
+        return self.token_type == .PATTERN;
+    }
+
+    /// Format token for debugging
+    pub fn format(
+        self: Token,
+        comptime fmt: []const u8,
+        options: std.fmt.FormatOptions,
+        writer: anytype,
+    ) !void {
+        _ = fmt;
+        _ = options;
+
+        try writer.writeAll("Token{ ");
+        try writer.print(".type = {s}, ", .{@tagName(self.token_type)});
+        try writer.print(".value = \"{s}\"", .{self.value});
+
+        if (self.char_type) |ct| {
+            try writer.print(", .char_type = {s}", .{@tagName(ct)});
+        }
+
+        if (self.negated) {
+            try writer.writeAll(", .negated = true");
+        }
+
+        try writer.writeAll(" }");
+    }
+};
+
+pub const TokenType = enum {
     // Literal character to match exactly
     LITERAL,
     // Pattern token [type:condition:lenght]
     PATTERN,
 };
 
-const CharType = enum {
-    // Character class types with their default ranges."""
-    // Alphabetic: a-zA-Z
+/// Character class types with their semantic meaning
+pub const CharType = enum {
+    /// Alphabetic characters: a-zA-Z
     STR,
-    // Alphanumeric: a-zA-Z0-9
+    /// Alphanumeric characters: a-zA-Z0-9
     ANUM,
-    // Hexadecimal: 0-9a-fA-F
+    /// Hexadecimal digits: 0-9a-fA-F
     HEX,
-    // Octal: 0-7
+    /// Octal digits: 0-7
     OCT,
-    // Decimal: 0-9
+    /// Decimal digits: 0-9
     DEC,
-    // Binary: 01
+    /// Binary digits: 01
     BIN,
-    // X: custom characters
+    /// Wildcard: matches any character
     X,
+
+    /// Get the default character set for this type
+    pub fn defaultCharSet(self: CharType) ?[]const u8 {
+        return DEFAULT_CHAR_SETS.get(self);
+    }
+
+    /// Check if this type has a default character set
+    pub fn hasDefaultCharSet(self: CharType) bool {
+        return DEFAULT_CHAR_SETS.get(self) != null;
+    }
 };
 
-/// Default character sets for each CharType
-const DEFAULT_CHAR_SETS = std.EnumMap(CharType, []const u8).init(.{
-    .STR  = std.ascii.letters,                      // a-zA-Z
-    .ANUM = std.ascii.letters ++ std.ascii.digits,  // a-zA-Z0-9
-    .HEX  = std.ascii.hexdigits,                    // 0-9a-fA-F
-    .OCT  = "01234567",                             // 0-7
-    .DEC  = std.ascii.digits,                       // 0-9
-    .BIN  = "01",                                   // 0-1
-    // .X intentionally omitted (Custom characters)
-});
+/// Length constraint for pattern matching
+pub const LengthConstraint = struct {
+    /// Minimum length (null = no minimum, defaults to 1)
+    min_len: ?usize = 1,
 
-const LengthConstraint = struct {
+    /// Maximum length (null = unbounded)
+    max_len: ?usize = null,
 
-    /// Minimum length (null = no minimum)
-    min_len : ?usize = 1,
-
-    /// Maximum length (null = no maximum)
-    max_len : ?usize = null,
-
-    /// Exact length (override min/max if set)
-    exact_len : ?usize = null,
+    /// Exact length (overrides min/max if set)
+    exact_len: ?usize = null,
 
     /// Check if a length satisfies this constraint
     pub fn matches(self: LengthConstraint, length: usize) bool {
-        if (self.exact_len) |exact| {
-            return length == exact;
+        // Exact length takes precedence
+        if (self.exact_len) |exact_val| {
+            return length == exact_val;
         }
 
+        // Check minimum bound
         if (self.min_len) |min| {
             if (length < min) return false;
         }
 
+        // Check maximum bound
         if (self.max_len) |max| {
             if (length > max) return false;
         }
@@ -65,72 +153,85 @@ const LengthConstraint = struct {
         return true;
     }
 
-    /// Get minimum allowed length.
-    pub fn get_min(self: LengthConstraint) usize {
-        if (self.exact_len) |exact| {
-            return exact;
+    /// Get the minimum allowed length
+    pub fn getMin(self: LengthConstraint) usize {
+        if (self.exact_len) |exact_val| {
+            return exact_val;
         }
         return self.min_len orelse 1;
     }
 
-    /// Get minimum allowed length.
-    pub fn get_max(self: LengthConstraint) ?usize {
-        if (self.exact_len) |exact| {
-            return exact;
+    /// Get the maximum allowed length (null if unbounded)
+    pub fn getMax(self: LengthConstraint) ?usize {
+        if (self.exact_len) |exact_val| {
+            return exact_val;
         }
         return self.max_len;
     }
-};
 
-const Token = struct {
+    // Backwards compatibility - keep old snake_case names
+    pub const get_min = getMin;
+    pub const get_max = getMax;
 
-    /// A token in the pattern.
-    token_type: TokenType,
+    /// Create a constraint for an exact length
+    pub fn exact(length: usize) LengthConstraint {
+        return .{ .exact_len = length };
+    }
 
-    /// For LITERAL: the character; For PATTERN: the raw [type:condition:length]
-    value: []const u8,
+    /// Create a constraint with minimum length
+    pub fn atLeast(min: usize) LengthConstraint {
+        return .{ .min_len = min, .max_len = null };
+    }
 
-    /// Only for PATTERN tokens
-    char_type: ?CharType = null,
+    /// Create a constraint with maximum length
+    pub fn atMost(max: usize) LengthConstraint {
+        return .{ .min_len = null, .max_len = max };
+    }
 
-    /// Resolved character set to match against
-    char_set: ?[]const u8 = null,
-    length: ?LengthConstraint = null,
+    /// Create a constraint with both min and max
+    pub fn between(min: usize, max: usize) LengthConstraint {
+        return .{ .min_len = min, .max_len = max };
+    }
 
-    /// If True, match characters NOT in char_set
-    negated: bool = false,
+    /// Create an optional constraint (0 or 1)
+    pub fn optional() LengthConstraint {
+        return .{ .min_len = 0, .max_len = 1 };
+    }
 
-    /// Literal strings to match (e.g., [`black`|`WHITE`])
-    literals: ?[]const []const u8 = null,
-
+    /// Format constraint for debugging
     pub fn format(
-        self: Token,
-        comptime fmt: [] const u8,
+        self: LengthConstraint,
+        comptime fmt: []const u8,
         options: std.fmt.FormatOptions,
         writer: anytype,
     ) !void {
         _ = fmt;
         _ = options;
 
-        switch (self.token_type) {
-            .literal => {
-                try writer.print("LITERAL({s})", .{self.value});
-            },
-            .pattern => {
-                const neg = if (self.negated) "!" else "";
+        if (self.exact_len) |exact_val| {
+            try writer.print("{d}", .{exact_val});
+        } else {
+            const min = self.min_len orelse 0;
+            const max = self.max_len;
 
-                if (self.literals) |literals| {
-                    try writer.print(
-                        "PATTERN(type={s}, literals={any}, len{any})",
-                        .{ @tagName(self.char_type.?), literals, self.length }
-                    );
-                } else {
-                    try writer.print(
-                        "PATTERN(type={s}, chars={s}{s}, len{any})",
-                        .{ @tagName(self.char_type.?), neg, self.char_set.?, self.length }
-                    );
-                }
-            },
+            if (max) |m| {
+                try writer.print(">={d}<={d}", .{ min, m });
+            } else {
+                try writer.print(">={d}", .{min});
+            }
         }
     }
 };
+
+/// Default character sets for each CharType
+/// Using comptime-known strings for better performance
+pub const DEFAULT_CHAR_SETS = std.EnumMap(CharType, []const u8).init(.{
+    .STR = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    .ANUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    .HEX = "0123456789abcdefABCDEF",
+    .OCT = "01234567",
+    .DEC = "0123456789",
+    .BIN = "01",
+    // .X intentionally omitted (wildcard matches anything)
+});
+
